@@ -55,7 +55,12 @@ for (let i = 0; i < 48; i++) {
     protocol: p[5], cipher: p[6], kx: p[7], authorized: !ex.selfSignedTrust, authError: ex.selfSignedTrust ? 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' : null,
     hostMatch: true, chain: [leaf, inter, root], legacy: { probed: true, tls10: !!ex.legacy, tls11: !!ex.legacy },
     nonCnsaProbed: true, nonCnsaAccepted: ex.weak ? ['TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256'] : [],
+    // Most TLS 1.3 sites accept X25519+ML-KEM-768 today. A few accept ML-KEM-1024 hybrids.
+    pq: { probed: true, groups: { MLKEM1024: false,
+      SecP384r1MLKEM1024: p[5] === 'TLSv1.3' && rnd() < 0.2,
+      X25519MLKEM768: p[5] === 'TLSv1.3' && rnd() < 0.55 } },
   };
+  if (rnd() < 0.03) { leaf.sigAlg = 'ML-DSA-87'; leaf.sigHash = 'none'; } // rare early adopter
   const results = evaluate(facts);
   const ts = new Date(Date.now() - Math.floor(rnd() * 3 * day)).toISOString();
   saveScan({ target: `${host}:443`, host, port: 443, ip: `203.0.113.${(i * 5) % 250 + 1}`, ts, facts, results, ...summarize(results) }, 1);

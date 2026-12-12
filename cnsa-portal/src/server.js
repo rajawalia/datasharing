@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { scanTarget } from './scanner.js';
 import { saveScan, listSites, getSite, deleteSite, siteTarget } from './db.js';
-import { RULES } from './cnsa.js';
+import { RULES, PROFILES } from './cnsa.js';
+const profileOf = (url) => (url.searchParams.get('profile') in PROFILES ? url.searchParams.get('profile') : 'cnsa1');
 
 const PUB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const PORT = +process.env.PORT || 3000;
@@ -45,8 +46,8 @@ async function scanMany(targets) {
   return out;
 }
 
-function summary() {
-  const sites = listSites();
+function summary(profile) {
+  const sites = listSites(profile);
   const by = (f) => { const m = {}; for (const s of sites) { const k = f(s); if (k != null) m[k] = (m[k] || 0) + 1; } return m; };
   const ruleFails = {};
   for (const s of sites) for (const r of s.results) if (r.status === 'fail' || r.status === 'warn') {
@@ -61,7 +62,7 @@ function summary() {
 }
 
 function filtered(url) {
-  const q = url.searchParams; let rows = listSites();
+  const q = url.searchParams; let rows = listSites(profileOf(url));
   if (q.get('status')) rows = rows.filter((s) => s.status === q.get('status'));
   if (q.get('rule')) rows = rows.filter((s) => s.results.some((r) => r.id === q.get('rule') && (r.status === 'fail' || r.status === 'warn')));
   if (q.get('protocol')) rows = rows.filter((s) => s.protocol === q.get('protocol'));
@@ -89,11 +90,11 @@ const server = http.createServer(async (req, res) => {
       if (!authed(req)) return send(res, 401, { error: 'Access code required', login: true });
       const m = url.pathname.match(/^\/api\/sites\/(\d+)(\/rescan)?$/);
       if (req.method === 'GET') {
-        if (url.pathname === '/api/config') return send(res, 200, { readonly: READONLY, protected: !!CODE, rules: RULES });
-        if (url.pathname === '/api/summary') return send(res, 200, summary());
+        if (url.pathname === '/api/config') return send(res, 200, { readonly: READONLY, protected: !!CODE, rules: RULES, profiles: PROFILES });
+        if (url.pathname === '/api/summary') return send(res, 200, summary(profileOf(url)));
         if (url.pathname === '/api/sites') return send(res, 200, filtered(url).map(({ results, ...s }) => ({ ...s, issues: results.filter((r) => r.status === 'fail' || r.status === 'warn').map((r) => ({ id: r.id, status: r.status })) })));
         if (url.pathname === '/api/export.csv') return send(res, 200, csv(filtered(url)), 'text/csv');
-        if (m && !m[2]) { const s = getSite(+m[1]); return s ? send(res, 200, s) : send(res, 404, { error: 'Not found' }); }
+        if (m && !m[2]) { const s = getSite(+m[1], profileOf(url)); return s ? send(res, 200, s) : send(res, 404, { error: 'Not found' }); }
       } else if (['POST', 'DELETE'].includes(req.method)) {
         if (READONLY) return send(res, 403, { error: 'This instance is read-only' });
         if (url.pathname === '/api/scan' && req.method === 'POST') {

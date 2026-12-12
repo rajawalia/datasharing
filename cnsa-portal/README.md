@@ -1,6 +1,6 @@
-# CNSA 1.0 compliance portal (DRAFT)
+# CNSA compliance portal (DRAFT)
 
-Scan any domain or IP for its TLS certificate chain, check it against CNSA 1.0, and browse the results.
+Scan any domain or IP for its TLS certificate chain, check it against CNSA 1.0 and CNSA 2.0, and browse the results. A toggle in the header switches the whole portal between the two.
 
 - **Dashboard**: compliance by status, top failing rules, key types, protocols. Every tile, slice and bar drills into the inventory with the filter applied.
 - **Inventory**: one row per site with its issues. Click a row for the per-rule results, the chain and scan history. Filter, export CSV, rescan, remove.
@@ -28,6 +28,17 @@ npm test            # spins up local TLS servers with good and bad certs
 | HYG-EXPIRY, HYG-TRUST | Not CNSA. Expiry within 30 days, untrusted chain or name mismatch. Warnings only |
 
 Status: **Non-compliant** if any CNSA rule fails, **Warnings** if only warnings, else **Compliant**.
+
+## CNSA 2.0 checks (source: NSA CNSA 2.0 FAQ)
+
+| Rule | Pass when |
+|---|---|
+| C2-TLS13 | TLS 1.3 negotiated (post-quantum key exchange only exists there) |
+| C2-KEM | Server completes a handshake offering only ML-KEM-1024 or SecP384r1+ML-KEM-1024. Warning if only X25519+ML-KEM-768 works. Fail if classical only |
+| C2-SYM | AES-256 with SHA-384 negotiated |
+| C2-SIG, C2-CHAIN | Leaf and intermediates are signed with ML-DSA-87 |
+
+Status: **Not ready** if TLS 1.3, ML-KEM or AES-256 fails. **In transition** if those pass but certificates are still classical, or only ML-KEM-768 works. **Ready** when all pass. Expect almost no public site to be fully ready today because ML-DSA certificates aren't issued publicly. I haven't tested ML-DSA certificate parsing against a real certificate, only with synthetic facts. LMS and XMSS (firmware and software signing) don't apply to TLS and aren't checked.
 
 Limits to know about:
 - A scan sees what a client sees on the wire. It can't see offline keys or other services on the host.

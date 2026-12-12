@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { summarize, forProfile } from './cnsa.js';
 
 const file = process.env.DB_PATH || path.join(process.cwd(), 'data', 'cnsa.db');
 fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -40,16 +41,20 @@ export function saveScan(s, demo = 0) {
 }
 
 // Latest scan per site, joined. Parsed JSON for results only.
-export function listSites() {
+export function listSites(profile = 'cnsa1') {
   return db.prepare(`SELECT s.id, s.target, s.host, s.port, s.demo, c.ts, c.ip, c.status, c.fail, c.warn, c.pass, c.protocol, c.cipher,
       c.leaf_key, c.leaf_sig, c.not_after, c.error, c.results
-    FROM sites s JOIN scans c ON c.id = s.last_scan_id ORDER BY s.host`).all().map((r) => ({ ...r, results: JSON.parse(r.results) }));
+    FROM sites s JOIN scans c ON c.id = s.last_scan_id ORDER BY s.host`).all().map((r) => {
+    const all = JSON.parse(r.results);
+    return { ...r, ...summarize(all, r.error, profile), results: forProfile(all, profile) };
+  });
 }
-export function getSite(id) {
+export function getSite(id, profile = 'cnsa1') {
   const s = db.prepare('SELECT * FROM sites WHERE id = ?').get(id);
   if (!s) return null;
   const cur = db.prepare('SELECT * FROM scans WHERE id = ?').get(s.last_scan_id);
-  const history = db.prepare('SELECT id, ts, status, fail, warn, pass FROM scans WHERE site_id = ? ORDER BY ts DESC LIMIT 20').all(id);
+  const history = db.prepare('SELECT id, ts, error, results FROM scans WHERE site_id = ? ORDER BY ts DESC LIMIT 20').all(id)
+    .map((h) => ({ id: h.id, ts: h.ts, ...summarize(JSON.parse(h.results), h.error, profile) }));
   return { ...s, scan: { ...cur, facts: JSON.parse(cur.facts), results: JSON.parse(cur.results) }, history };
 }
 export const deleteSite = (id) => db.prepare('DELETE FROM sites WHERE id = ?').run(id).changes > 0;

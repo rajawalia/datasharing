@@ -90,15 +90,19 @@ export async function scanTarget(raw) {
     chain.forEach((c) => delete c._x);
 
     // Extra probes, in parallel. Each only reports "accepted" when the handshake completes.
-    const [v10, v11, weak] = await Promise.all([
+    const PQ = ['MLKEM1024', 'SecP384r1MLKEM1024', 'X25519MLKEM768'];
+    const [v10, v11, weak, ...pqRes] = await Promise.all([
       probe(ip, t.port, t.host, { minVersion: 'TLSv1', maxVersion: 'TLSv1', ciphers: 'ALL:@SECLEVEL=0' }),
       probe(ip, t.port, t.host, { minVersion: 'TLSv1.1', maxVersion: 'TLSv1.1', ciphers: 'ALL:@SECLEVEL=0' }),
       probe(ip, t.port, t.host, {
         minVersion: 'TLSv1.2', maxVersion: 'TLSv1.2',
         ciphers: 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:AES128-GCM-SHA256:AES256-SHA:ECDHE-RSA-CHACHA20-POLY1305',
       }),
+      // Offer exactly one post-quantum group. A completed handshake means the server supports it.
+      ...PQ.map((g) => probe(ip, t.port, t.host, { minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3', ecdhCurve: g })),
     ]);
     facts = {
+      pq: { probed: true, groups: Object.fromEntries(PQ.map((g, i) => [g, !!pqRes[i]])) },
       protocol, cipher: cipher.standardName || cipher.name, kx, authorized, authError, hostMatch, chain,
       legacy: { probed: true, tls10: !!v10, tls11: !!v11 },
       nonCnsaProbed: true,
@@ -108,5 +112,5 @@ export async function scanTarget(raw) {
     facts = { error: e.code === 'ENOTFOUND' ? 'DNS lookup failed' : e.code === 'ECONNREFUSED' ? 'Connection refused' : e.message };
   }
   const results = evaluate(facts);
-  return { ...base, facts, results, ...summarize(results, facts.error) };
+  return { ...base, facts, results, ...summarize(results, facts.error, 'cnsa1') };
 }

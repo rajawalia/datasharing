@@ -1,9 +1,13 @@
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const LABEL = { compliant: 'Compliant', warnings: 'Warnings', noncompliant: 'Non-compliant', error: 'Unreachable' };
-const ICON = { compliant: '✓', warnings: '!', noncompliant: '✕', error: '?' };
-const COLOR = { compliant: '#59c3c3', warnings: '#0174c3', noncompliant: '#f1583b', error: '#909ca5' };
-const ORDER = ['noncompliant', 'warnings', 'compliant', 'error'];
+const L1 = { compliant: 'Compliant', warnings: 'Warnings', noncompliant: 'Non-compliant', error: 'Unreachable', unscanned: 'Rescan needed' };
+const L2 = { compliant: 'Ready', warnings: 'In transition', noncompliant: 'Not ready', error: 'Unreachable', unscanned: 'Rescan needed' };
+let P = 'cnsa1'; // active profile, from the #p=2 hash param
+const LABEL = new Proxy({}, { get: (_, k) => (P === 'cnsa2' ? L2 : L1)[k] });
+const ICON = { compliant: '✓', warnings: '!', noncompliant: '✕', error: '?', unscanned: '?' };
+const COLOR = { compliant: '#59c3c3', warnings: '#0174c3', noncompliant: '#f1583b', error: '#909ca5', unscanned: '#c1cbd3' };
+const ORDER = ['noncompliant', 'warnings', 'compliant', 'error', 'unscanned'];
+const NAME = () => (P === 'cnsa2' ? 'CNSA 2.0' : 'CNSA 1.0');
 let config = { rules: [], readonly: false };
 
 async function api(path, opts) {
@@ -14,8 +18,9 @@ async function api(path, opts) {
   return j;
 }
 const badge = (s) => `<span class="badge ${s}"><span aria-hidden="true">${ICON[s]}</span>${LABEL[s] || s}</span>`;
-const route = () => { const [p, q = ''] = location.hash.slice(1).split('?'); return { path: p || '/', q: new URLSearchParams(q) }; };
-const go = (path, params = {}) => { const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v)); location.hash = path + (q.toString() ? '?' + q : ''); };
+const route = () => { const [p, q = ''] = location.hash.slice(1).split('?'); const qs = new URLSearchParams(q); P = qs.get('p') === '2' ? 'cnsa2' : 'cnsa1'; return { path: p || '/', q: qs }; };
+const go = (path, params = {}) => { const q = new URLSearchParams(Object.entries({ ...params, ...(P === 'cnsa2' ? { p: '2' } : {}) }).filter(([, v]) => v)); location.hash = path + (q.toString() ? '?' + q : ''); };
+const H = (params = {}) => '#/inventory' + (P === 'cnsa2' || Object.keys(params).length ? '?' + new URLSearchParams({ ...params, ...(P === 'cnsa2' ? { p: '2' } : {}) }) : '');
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
 const daysLeft = (d) => d ? Math.floor((new Date(d) - Date.now()) / 864e5) : null;
 const ago = (d) => { const m = Math.round((Date.now() - new Date(d)) / 6e4); return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
@@ -36,7 +41,7 @@ function renderLogin() {
 function donut(by, total) {
   const R = 70, C = 2 * Math.PI * R; let off = 0;
   const segs = ORDER.filter((k) => by[k]).map((k) => {
-    const len = (by[k] / total) * C; const s = `<a href="#/inventory?status=${k}" aria-label="${LABEL[k]}: ${by[k]} sites, show in inventory">
+    const len = (by[k] / total) * C; const s = `<a href="${H({ status: k })}" aria-label="${LABEL[k]}: ${by[k]} sites, show in inventory">
       <circle class="slice" cx="90" cy="90" r="${R}" fill="none" stroke="${COLOR[k]}" stroke-width="28" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)"><title>${LABEL[k]}: ${by[k]}</title></circle></a>`;
     off += len; return s;
   }).join('');
@@ -52,7 +57,7 @@ function bars(rows, total, makeHref, colors) {
 }
 
 async function renderDash() {
-  const s = await api('/api/summary');
+  const s = await api('/api/summary?profile=' + P);
   if (!s.total) { $('#app').innerHTML = `<div class="card empty"><h2>No sites yet</h2><p>Scan a domain or IP above to start building your inventory.</p></div>`; return; }
   const by = s.byStatus; const pct = Math.round(((by.compliant || 0) / s.total) * 100);
   const tile = (cls, n, label, href) => `<a class="kpi ${cls}" href="${href}" style="text-decoration:none"><span class="n">${n}</span><span class="l">${label}</span><span class="go">View in inventory →</span></a>`;
@@ -60,28 +65,30 @@ async function renderDash() {
   const hyg = s.rules.filter((r) => r.category === 'Hygiene');
   const kv = (obj, param) => Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, parts: [v], param, k }));
   $('#app').innerHTML = `
-    <div class="eyebrow">CNSA 1.0 compliance</div><h1>${pct}% of scanned sites meet CNSA 1.0</h1>
+    <div class="eyebrow">${NAME()} compliance</div><h1>${pct}% of scanned sites ${P === 'cnsa2' ? 'are CNSA 2.0 ready' : 'meet CNSA 1.0'}</h1>
     <p class="muted">${s.total} sites, last scan ${s.lastScan ? ago(s.lastScan) : 'never'}. Select any tile, slice or bar to open the matching sites in the inventory.</p>
     <div class="grid kpis">
-      ${tile('', s.total, 'Sites scanned', '#/inventory')}
-      ${tile('compliant', by.compliant || 0, 'Compliant', '#/inventory?status=compliant')}
-      ${tile('warnings', by.warnings || 0, 'Compliant with warnings', '#/inventory?status=warnings')}
-      ${tile('noncompliant', by.noncompliant || 0, 'Non-compliant', '#/inventory?status=noncompliant')}
-      ${tile('error', by.error || 0, 'Unreachable', '#/inventory?status=error')}
-      ${tile('warnings', s.expiring, 'Expiring in 30 days', '#/inventory?expiring=1')}
+      ${tile('', s.total, 'Sites scanned', H())}
+      ${tile('compliant', by.compliant || 0, P === 'cnsa2' ? 'CNSA 2.0 ready' : 'Compliant', H({ status: 'compliant' }))}
+      ${tile('warnings', by.warnings || 0, P === 'cnsa2' ? 'In transition' : 'Compliant with warnings', H({ status: 'warnings' }))}
+      ${tile('noncompliant', by.noncompliant || 0, P === 'cnsa2' ? 'Not ready' : 'Non-compliant', H({ status: 'noncompliant' }))}
+      ${tile('error', by.error || 0, 'Unreachable', H({ status: 'error' }))}
+      ${tile('warnings', s.expiring, 'Expiring in 30 days', H({ expiring: 1 }))}
     </div>
     <div class="grid cols">
       <section class="card"><h2>Compliance by status</h2>
-        <div class="donutwrap">${donut(by, s.total)}<ul class="legend">${ORDER.filter((k) => by[k]).map((k) => `<li><a href="#/inventory?status=${k}"><span class="sw" style="background:${COLOR[k]}"></span><b>${by[k]}</b> ${LABEL[k]}</a></li>`).join('')}</ul></div></section>
-      <section class="card"><h2>Most common CNSA failures</h2><p class="muted small">Sites failing each rule. Red is a failure, blue is a warning.</p>
-        ${failing.length ? bars(failing.slice(0, 8).map((r) => ({ label: r.title, sub: r.id, parts: [r.fail, r.warn], id: r.id })), s.total, (r) => `#/inventory?rule=${r.id}`, ['#f1583b', '#0174c3']) : '<p class="muted">No failures.</p>'}</section>
-      <section class="card"><h2>Leaf key types</h2><p class="muted small">Only ECDSA P-384 and RSA 3072 or 4096 pass.</p>
-        ${bars(kv(s.byKey), s.total, (r) => `#/inventory?key=${encodeURIComponent(r.k)}`, ['#0174c3'])}</section>
-      <section class="card"><h2>Negotiated protocol</h2><p class="muted small">TLS 1.2 and 1.3 are allowed.</p>
-        ${bars(kv(s.byProtocol), s.total, (r) => `#/inventory?protocol=${encodeURIComponent(r.k)}`, ['#0174c3'])}
-        ${hyg.length ? `<h3 style="margin-top:18px">Certificate hygiene</h3><p class="muted small">Not part of CNSA, but worth fixing.</p>${bars(hyg.map((r) => ({ label: r.title, sub: r.id, parts: [r.fail, r.warn] })), s.total, (r) => `#/inventory?rule=${r.sub}`, ['#f1583b', '#0174c3'])}` : ''}</section>
+        <div class="donutwrap">${donut(by, s.total)}<ul class="legend">${ORDER.filter((k) => by[k]).map((k) => `<li><a href="${H({ status: k })}"><span class="sw" style="background:${COLOR[k]}"></span><b>${by[k]}</b> ${LABEL[k]}</a></li>`).join('')}</ul></div></section>
+      <section class="card"><h2>Most common ${NAME()} failures</h2><p class="muted small">Sites failing each rule. Red is a failure, blue is a warning.</p>
+        ${failing.length ? bars(failing.slice(0, 8).map((r) => ({ label: r.title, sub: r.id, parts: [r.fail, r.warn], id: r.id })), s.total, (r) => H({ rule: r.id }), ['#f1583b', '#0174c3']) : '<p class="muted">No failures.</p>'}</section>
+      <section class="card"><h2>Leaf key types</h2><p class="muted small">${P === 'cnsa2' ? 'CNSA 2.0 needs ML-DSA-87. Every classical key type here is a future migration.' : 'Only ECDSA P-384 and RSA 3072 or 4096 pass.'}</p>
+        ${bars(kv(s.byKey), s.total, (r) => H({ key: r.k }), ['#0174c3'])}</section>
+      <section class="card"><h2>Negotiated protocol</h2><p class="muted small">${P === 'cnsa2' ? 'Post-quantum key exchange exists only in TLS 1.3.' : 'TLS 1.2 and 1.3 are allowed.'}</p>
+        ${bars(kv(s.byProtocol), s.total, (r) => H({ protocol: r.k }), ['#0174c3'])}
+        ${hyg.length ? `<h3 style="margin-top:18px">Certificate hygiene</h3><p class="muted small">Not part of CNSA, but worth fixing.</p>${bars(hyg.map((r) => ({ label: r.title, sub: r.id, parts: [r.fail, r.warn] })), s.total, (r) => H({ rule: r.sub }), ['#f1583b', '#0174c3'])}` : ''}</section>
     </div>
-    <p class="note"><b>DRAFT criteria.</b> Rules follow RFC 9151 (CNSA Suite profile for TLS 1.2 and 1.3) and RFC 8603 (certificate profile). Confirm against the current NSA CNSA advisory before using results for formal attestation. A scan checks what a client sees on the wire. It can't see keys held offline or other services on the same host.</p>`;
+    <p class="note"><b>DRAFT criteria.</b> ${P === 'cnsa2'
+      ? 'CNSA 2.0 rules follow the NSA CNSA 2.0 FAQ (ML-KEM-1024, ML-DSA-87, AES-256, SHA-384). "Not ready" means no TLS 1.3, no ML-KEM, or no AES-256. "In transition" means quantum-resistant key exchange but classical certificates, or ML-KEM-768 only. NSA lists web servers and cloud services as support-and-prefer by 2025 and exclusive by 2033, per a secondary summary. Confirm dates against the NSA FAQ.'
+      : 'CNSA 1.0 rules follow RFC 9151 (CNSA Suite profile for TLS 1.2 and 1.3) and RFC 8603 (certificate profile). Confirm against the current NSA CNSA advisory before using results for formal attestation.'} A scan checks what a client sees on the wire. It can't see keys held offline or other services on the same host.</p>`;
 }
 
 // ---------- Inventory ----------
@@ -89,7 +96,7 @@ const FILTERS = ['status', 'rule', 'protocol', 'key', 'expiring', 'q'];
 async function renderInv() {
   const { q } = route();
   const params = Object.fromEntries(FILTERS.filter((k) => q.get(k)).map((k) => [k, q.get(k)]));
-  const [rows, sum] = await Promise.all([api('/api/sites?' + new URLSearchParams(params)), api('/api/summary')]);
+  const [rows, sum] = await Promise.all([api('/api/sites?' + new URLSearchParams({ ...params, profile: P })), api('/api/summary?profile=' + P)]);
   const open = q.get('open');
   const chipLabel = { status: (v) => LABEL[v], rule: (v) => config.rules.find((r) => r.id === v)?.title || v, protocol: (v) => v, key: (v) => `Key: ${v}`, expiring: () => 'Expiring in 30 days' };
   const set = (k, v) => { const p = { ...params, [k]: v }; if (!v) delete p[k]; go('/inventory', p); };
@@ -98,8 +105,8 @@ async function renderInv() {
     <div class="filters">
       <input id="fq" type="search" placeholder="Search host or IP" value="${esc(params.q || '')}" aria-label="Search host or IP">
       <select id="fs" aria-label="Status"><option value="">All statuses</option>${ORDER.map((k) => `<option value="${k}" ${params.status === k ? 'selected' : ''}>${LABEL[k]}</option>`).join('')}</select>
-      <select id="fr" aria-label="Rule"><option value="">Any rule issue</option>${config.rules.map((r) => `<option value="${r.id}" ${params.rule === r.id ? 'selected' : ''}>${esc(r.id)}: ${esc(r.title)}</option>`).join('')}</select>
-      <a class="btn ghost" style="text-decoration:none" href="/api/export.csv?${new URLSearchParams(params)}">Export CSV</a>
+      <select id="fr" aria-label="Rule"><option value="">Any rule issue</option>${config.rules.filter((r) => r.profile === P).map((r) => `<option value="${r.id}" ${params.rule === r.id ? 'selected' : ''}>${esc(r.id)}: ${esc(r.title)}</option>`).join('')}</select>
+      <a class="btn ghost" style="text-decoration:none" href="/api/export.csv?${new URLSearchParams({ ...params, profile: P })}">Export CSV</a>
     </div>
     <div class="chips">${Object.entries(params).filter(([k]) => k !== 'q').map(([k, v]) => `<span class="chip">${esc(chipLabel[k]?.(v) ?? v)}<button data-clear="${k}" aria-label="Remove filter">×</button></span>`).join('')}</div>
     ${rows.length ? `<table><thead><tr><th>Site</th><th>Status</th><th>Issues</th><th>Protocol</th><th>Leaf key</th><th>Signature</th><th>Expires</th><th>Scanned</th></tr></thead><tbody>
@@ -124,8 +131,8 @@ async function renderInv() {
 
 async function loadDetail(id) {
   const cell = document.querySelector('tr.detail td'); if (!cell) return;
-  const s = await api('/api/sites/' + id); const sc = s.scan; const f = sc.facts;
-  const rules = sc.results;
+  const s = await api(`/api/sites/${id}?profile=${P}`); const sc = s.scan; const f = sc.facts;
+  const rules = sc.results.filter((x) => x.profile === P);
   const rank = { fail: 0, warn: 1, pass: 2, na: 3 };
   cell.innerHTML = `
     <div class="grid cols" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr))">
@@ -136,7 +143,7 @@ async function loadDetail(id) {
       ${f.chain.map((c, i) => `<tr><td><b>${esc(c.cn)}</b><div class="small muted">${i === 0 ? 'Leaf' : c.selfSigned ? 'Root (out of scope)' : 'Intermediate'}</div><div class="small muted">Issuer: ${esc(c.issuer)}</div></td>
         <td>${esc(c.keyType === 'rsa' ? 'RSA ' + c.keyBits : c.keyType === 'ec' ? 'ECDSA ' + c.curve : c.keyType)}</td><td>${esc(c.sigAlg)}</td><td>${fmtDate(c.notAfter)}</td></tr>`).join('')}</tbody></table>
       <p class="small muted">Negotiated: ${esc(f.protocol)}, ${esc(f.cipher)}${f.kx ? ', ' + esc(f.kx.type + ' ' + (f.kx.name || f.kx.size)) : ''}<br>SHA-256 fingerprint: ${esc(f.chain[0].fingerprint)}</p>` : ''}
-      <h3>Scan history</h3><p class="small muted">${s.history.map((h) => `${fmtDate(h.ts)}: ${LABEL[h.status]} (${h.fail} fail, ${h.warn} warn)`).join('<br>')}</p>
+      <h3>Scan history (${NAME()})</h3><p class="small muted">${s.history.map((h) => `${fmtDate(h.ts)}: ${LABEL[h.status]} (${h.fail} fail, ${h.warn} warn)`).join('<br>')}</p>
       ${config.readonly ? '' : `<div class="acts"><button id="rescan">Rescan now</button><button class="danger" id="del">Remove from inventory</button></div>`}</div></div>`;
   if (!config.readonly) {
     $('#rescan').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Scanning…'; try { await api(`/api/sites/${id}/rescan`, { method: 'POST', body: '{}' }); toast('Rescan complete.'); } catch (er) { toast(er.message); } render(); };
@@ -147,6 +154,8 @@ async function loadDetail(id) {
 // ---------- Shell ----------
 async function render() {
   const { path } = route();
+  document.querySelectorAll('#seg button').forEach((b) => b.classList.toggle('on', (b.dataset.p === '2') === (P === 'cnsa2')));
+  $('#nav-dash').href = P === 'cnsa2' ? '#/?p=2' : '#/'; $('#nav-inv').href = H();
   $('#nav-dash').className = path === '/' ? 'on' : ''; $('#nav-inv').className = path.startsWith('/inventory') ? 'on' : '';
   try { await (path.startsWith('/inventory') ? renderInv() : renderDash()); }
   catch (e) { if (e.message !== 'login') $('#app').innerHTML = `<div class="card empty">Something went wrong: ${esc(e.message)}</div>`; }
@@ -165,5 +174,9 @@ $('#scanform').onsubmit = async (e) => {
   } catch (er) { toast(er.message); }
   btn.disabled = false; btn.textContent = 'Scan and check';
 };
+document.querySelectorAll('#seg button').forEach((b) => (b.onclick = () => {
+  const { path, q } = route(); const params = Object.fromEntries(q); delete params.rule; delete params.p; delete params.open;
+  P = b.dataset.p === '2' ? 'cnsa2' : 'cnsa1'; go(path, params);
+}));
 window.addEventListener('hashchange', render);
 try { config = await api('/api/config'); $('#scanbar').hidden = config.readonly; render(); } catch (e) { if (e.message !== 'login') $('#app').textContent = e.message; }
