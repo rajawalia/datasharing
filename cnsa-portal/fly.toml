@@ -1,0 +1,15 @@
+# DRAFT starter for Fly.io. Run: fly launch --no-deploy, fly volumes create cnsa_data --size 1, fly secrets set ACCESS_CODE=..., fly deploy
+app = "cnsa-portal"
+primary_region = "iad"
+[build]
+[env]
+  PORT = "8080"
+  SEED_DEMO = "1"
+[mounts]
+  source = "cnsa_data"
+  destination = "/data"
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1

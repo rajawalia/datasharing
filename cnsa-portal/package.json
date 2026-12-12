@@ -1,0 +1,13 @@
+{
+  "name": "cnsa-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scan TLS endpoints and check them against CNSA 1.0 (RFC 9151). DRAFT.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node src/seed.js",
+    "test": "node --test test/*.test.js"
+  }
+}
